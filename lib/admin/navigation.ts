@@ -90,7 +90,7 @@ export function buildNavigation(input: {
       entries: [
         { href: "/admin/media", label: "Media library", icon: "image", keywords: ["photos", "pictures", "upload", "images", "files"] },
         { href: "/admin/gallery", label: "Gallery", icon: "image", keywords: ["photos", "pictures", "album", "bulk upload"] },
-        { href: "/admin/news", label: "News", icon: "news", keywords: ["articles", "stories"], soon: true },
+        { href: "/admin/news", label: "News", icon: "news", keywords: ["articles", "stories", "story", "post"] },
         { href: "/admin/downloads", label: "Downloads", icon: "download", keywords: ["documents", "pdf", "files", "profile"], soon: true },
       ],
     },

@@ -23,7 +23,8 @@ type Props = {
   isOriginal: boolean;
   save: (formData: FormData) => Promise<EditorResult>;
   undo: () => Promise<EditorResult>;
-  restore: () => Promise<EditorResult>;
+  /** Omit where there is no built-in original (news stories) */
+  restore?: () => Promise<EditorResult>;
   /** Keeps unsaved typing in this browser (restored after a closed tab or dropped connection) */
   autosaveKey?: string;
   /** Called with the current fields after every change (the live preview listens) */
@@ -276,7 +277,7 @@ export function EditorShell({ version, canUndo, isOriginal, save, undo, restore,
 
   const onRestore = () => {
     const ask = `Put back the original content for this page?${dirty ? " Your unsaved edits will be discarded." : ""} You can undo this afterwards.`;
-    if (window.confirm(ask)) perform("restore", restore);
+    if (restore && window.confirm(ask)) perform("restore", restore);
   };
 
   const errors = result?.status === "error" ? (result.fields ?? {}) : {};
@@ -337,7 +338,7 @@ export function EditorShell({ version, canUndo, isOriginal, save, undo, restore,
                 </span>
               </p>
               {/* Phones: one row with short labels; the full names stay as accessible names */}
-              <div className="grid grid-cols-[auto_auto_1fr] gap-2 md:flex md:shrink-0 md:items-center">
+              <div className={`grid gap-2 md:flex md:shrink-0 md:items-center ${restore ? "grid-cols-[auto_auto_1fr]" : "grid-cols-[auto_1fr]"}`}>
                 <button
                   type="button"
                   onClick={onUndo}
@@ -351,18 +352,20 @@ export function EditorShell({ version, canUndo, isOriginal, save, undo, restore,
                     Undo<span className="hidden md:inline"> last change</span>
                   </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={onRestore}
-                  aria-label="Restore original"
-                  disabled={disabled || isOriginal}
-                  title={isOriginal ? "This already is the original content" : undefined}
-                  className="inline-flex min-h-12 items-center justify-center rounded-sm border border-line px-3 text-sm font-semibold whitespace-nowrap text-navy hover:border-navy disabled:cursor-not-allowed disabled:opacity-50 md:min-h-11"
-                >
-                  <span>
-                    Restore<span className="hidden md:inline"> original</span>
-                  </span>
-                </button>
+                {restore ? (
+                  <button
+                    type="button"
+                    onClick={onRestore}
+                    aria-label="Restore original"
+                    disabled={disabled || isOriginal}
+                    title={isOriginal ? "This already is the original content" : undefined}
+                    className="inline-flex min-h-12 items-center justify-center rounded-sm border border-line px-3 text-sm font-semibold whitespace-nowrap text-navy hover:border-navy disabled:cursor-not-allowed disabled:opacity-50 md:min-h-11"
+                  >
+                    <span>
+                      Restore<span className="hidden md:inline"> original</span>
+                    </span>
+                  </button>
+                ) : null}
                 <button
                   type="submit"
                   disabled={disabled}

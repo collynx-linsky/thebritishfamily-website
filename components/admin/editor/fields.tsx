@@ -27,7 +27,7 @@ type TextFieldProps = {
   max?: number;
   /** Visible rows for multi-line text; omit for a single line */
   rows?: number;
-  type?: "text" | "email" | "tel" | "number";
+  type?: "text" | "email" | "tel" | "number" | "date";
   inputMode?: React.HTMLAttributes<HTMLInputElement>["inputMode"];
   /** Shown before the field, e.g. "+" for phone numbers */
   prefix?: string;

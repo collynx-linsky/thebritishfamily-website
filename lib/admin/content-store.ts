@@ -2,8 +2,8 @@
  * Read, write, snapshot and undo admin-editable content.
  *
  * Everything the editors change is an "entity": a content section, one
- * sector, one leader, or the hero slideshow or gallery as a whole list. Each save runs
- * in one transaction that first copies the current version of every changed
+ * sector, one leader, one news story, or the hero slideshow or gallery as a
+ * whole list. Each save runs in one transaction that first copies the current version of every changed
  * entity into `content_history`, then writes the new one. Postgres `now()`
  * is fixed for the whole transaction, so every snapshot of one save shares
  * one `saved_at`: "Undo last change" restores exactly that group.
@@ -11,20 +11,24 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
 import { requireDb, schema } from "../db";
 import type { Database } from "../db/client";
 import type { HistoryEntity, SectionKey } from "../db/schema";
+import type { StoredBlock } from "../content/article-body";
 import { TAGS } from "../content/site-content";
 import {
   galleryPhotosSchema,
   heroSlidesSchema,
   leaderSchema,
+  newsStorySchema,
   parseSection,
   sectionDefaults,
   sectorSchema,
   type GalleryPhotoItem,
   type ImageRef,
   type LeaderItem,
+  type NewsStoryItem,
   type SectionData,
   type SectorItem,
   type SlideItem,
@@ -39,7 +43,20 @@ export type EntityRef =
   | { type: "sector"; id: string }
   | { type: "leader"; id: string }
   | { type: "hero_slides"; id: "all" }
-  | { type: "gallery_photos"; id: "all" };
+  | { type: "gallery_photos"; id: "all" }
+  | { type: "news_article"; id: string };
+
+/** A stored story: its text may still be in the older plain blocks */
+export type NewsStoryValue = Omit<NewsStoryItem, "body"> & { body: StoredBlock[] };
+
+/**
+ * Saved versions are trusted (they passed the editor's checks), but their
+ * text may be in either block shape. Built on first use: the content modules
+ * import each other, so a module-level value could be read before it exists.
+ */
+let storedNews: z.ZodType<NewsStoryValue> | null = null;
+const storedNewsSchema = () =>
+  (storedNews ??= newsStorySchema.extend({ body: z.array(z.looseObject({ type: z.string() })).min(1) }) as unknown as z.ZodType<NewsStoryValue>);
 
 export type EntityValue<R extends EntityRef> = R extends { type: "section"; id: infer K extends SectionKey }
   ? SectionData[K]
@@ -49,7 +66,9 @@ export type EntityValue<R extends EntityRef> = R extends { type: "section"; id: 
       ? LeaderItem
       : R extends { type: "hero_slides" }
         ? SlideItem[]
-        : GalleryPhotoItem[];
+        : R extends { type: "news_article" }
+          ? NewsStoryValue
+          : GalleryPhotoItem[];
 
 /** How many previous versions to keep per entity */
 const HISTORY_DEPTH = 20;
@@ -133,7 +152,28 @@ async function read(tx: Tx, ref: EntityRef): Promise<unknown> {
       }));
       return photos;
     }
+    case "news_article": {
+      const [r] = await tx.select().from(schema.newsArticles).where(eq(schema.newsArticles.id, newsId(ref.id)));
+      if (!r) throw new UnknownItemError();
+      const value: NewsStoryValue = {
+        title: r.title,
+        slug: r.slug,
+        excerpt: r.excerpt,
+        category: r.category as NewsStoryValue["category"],
+        publishedAt: r.publishedAt,
+        image: { src: r.imageUrl, alt: r.imageAlt, width: r.imageWidth, height: r.imageHeight },
+        body: r.body,
+        visible: r.visible,
+      };
+      return value;
+    }
   }
+}
+
+/** Story entity ids are their database row ids, as text. */
+export function newsId(id: string): number {
+  if (!/^[1-9][0-9]{0,9}$/.test(id)) throw new UnknownItemError();
+  return Number(id);
 }
 
 async function write(tx: Tx, ref: EntityRef, value: unknown): Promise<void> {
@@ -220,6 +260,23 @@ async function write(tx: Tx, ref: EntityRef, value: unknown): Promise<void> {
       await tx.delete(t).where(keep.length ? sql`${t.id} not in (${sql.join(keep.map((id) => sql`${id}`), sql`, `)})` : sql`true`);
       return;
     }
+    case "news_article": {
+      const { image: img, body, ...fields } = storedNewsSchema().parse(value);
+      const row = {
+        ...fields,
+        body: body as StoredBlock[],
+        imageUrl: img.src,
+        imageAlt: img.alt,
+        imageWidth: img.width,
+        imageHeight: img.height,
+        updatedAt: now,
+      };
+      const id = newsId(ref.id);
+      const updated = await tx.update(schema.newsArticles).set(row).where(eq(schema.newsArticles.id, id)).returning({ id: schema.newsArticles.id });
+      // A deleted story being brought back keeps its id
+      if (!updated.length) await tx.insert(schema.newsArticles).values({ id, ...row });
+      return;
+    }
   }
 }
 
@@ -273,6 +330,9 @@ export function defaultsFor(ref: EntityRef): unknown {
       }));
       return photos;
     }
+    case "news_article":
+      // Stories have no built-in original to go back to
+      return null;
   }
 }
 
@@ -289,6 +349,8 @@ export function tagsFor(ref: EntityRef): string[] {
       return [TAGS.heroSlides];
     case "gallery_photos":
       return [TAGS.gallery];
+    case "news_article":
+      return [TAGS.news];
   }
 }
 
@@ -500,5 +562,60 @@ export async function versionSnapshots(refs: EntityRef[], historyId: number): Pr
   return rows.flatMap((row) => {
     const ref = refs.find((r) => r.type === row.entityType && r.id === row.entityId);
     return ref && row.snapshot !== null ? [{ ref, value: row.snapshot }] : [];
+  });
+}
+
+/* ------------------------------------------------------------------
+   Deleting and bringing back news stories
+   ------------------------------------------------------------------ */
+
+const DELETED_PREFIX = "Deleted the story";
+
+/**
+ * Delete a story, first keeping its current version in the history, so the
+ * news list's "Undo last change" can bring it back. Returns its title.
+ */
+export async function deleteNewsStory(id: string, userId: number | null): Promise<string> {
+  const ref: EntityRef = { type: "news_article", id };
+  return requireDb().transaction(async (tx) => {
+    const current = (await read(tx, ref)) as NewsStoryValue;
+    await tx.insert(schema.contentHistory).values({
+      entityType: ref.type,
+      entityId: ref.id,
+      snapshot: current,
+      savedBy: userId,
+      summary: `${DELETED_PREFIX} “${current.title}”`,
+    });
+    await tx.delete(schema.newsArticles).where(eq(schema.newsArticles.id, newsId(id)));
+    return current.title;
+  });
+}
+
+/** History rows of stories that were deleted and are still gone, newest first. */
+const deletedStories = (tx: Pick<Tx, "select">) => {
+  const h = schema.contentHistory;
+  return tx
+    .select({ id: h.id, entityId: h.entityId, snapshot: h.snapshot })
+    .from(h)
+    .where(
+      sql`${h.entityType} = 'news_article' and ${h.summary} like ${`${DELETED_PREFIX}%`}
+        and not exists (select 1 from ${schema.newsArticles} where ${schema.newsArticles.id}::text = ${h.entityId})`,
+    )
+    .orderBy(sql`${h.savedAt} desc`, sql`${h.id} desc`)
+    .limit(1);
+};
+
+export async function hasDeletedStory(): Promise<boolean> {
+  return (await deletedStories(requireDb())).length > 0;
+}
+
+/** Bring back the most recently deleted story (at its old id). Returns its title, or null. */
+export async function restoreLastDeletedStory(): Promise<string | null> {
+  return requireDb().transaction(async (tx) => {
+    const [row] = await deletedStories(tx);
+    if (!row || row.snapshot === null) return null;
+    await write(tx, { type: "news_article", id: row.entityId }, row.snapshot);
+    await tx.delete(schema.contentHistory).where(eq(schema.contentHistory.id, row.id));
+    return (row.snapshot as NewsStoryValue).title;
   });
 }

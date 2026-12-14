@@ -30,6 +30,8 @@ export const TAGS = {
   leaders: "content:leaders",
   heroSlides: "content:hero-slides",
   gallery: "content:gallery",
+  /** Every page that lists or shows news stories */
+  news: "news",
   /** Media library details used on public pages (focal points) */
   media: "content:media",
 } as const;
@@ -56,7 +58,7 @@ const toImage = (row: { imageUrl: string; imageAlt: string; imageWidth: number; 
 type FocalMap = Record<string, { x: number; y: number }>;
 
 /** Photos whose focal point is not the centre, by URL (one small cached query). */
-async function mediaFocals(): Promise<FocalMap> {
+export async function mediaFocals(): Promise<FocalMap> {
   "use cache";
   cacheTag(TAGS.media);
   return readWithFallback("media focal points", () => ({}), async (db) => {
@@ -69,7 +71,7 @@ async function mediaFocals(): Promise<FocalMap> {
 }
 
 /** Copy of `value` where every image (an object with a `src`) carries its focal point. */
-function withFocals<T>(value: T, focals: FocalMap): T {
+export function withFocals<T>(value: T, focals: FocalMap): T {
   if (!Object.keys(focals).length) return value;
   const walk = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(walk);

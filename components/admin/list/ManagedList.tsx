@@ -22,7 +22,8 @@ type Props = {
   /** Leave at least this many visible (the website needs one slide, for example) */
   minVisible?: number;
   setVisible: (id: number, visible: boolean) => Promise<EditorResult>;
-  reorder: (ids: number[]) => Promise<EditorResult>;
+  /** Omit for lists kept in a fixed order (news, newest first) */
+  reorder?: (ids: number[]) => Promise<EditorResult>;
   remove: (id: number) => Promise<EditorResult>;
   /** Open the item's editor (a page or a dialog) */
   onEdit: (item: ManagedItem) => void;
@@ -30,6 +31,8 @@ type Props = {
   canUndo: boolean;
   /** The "New …" button (or a note on why it is not available yet) */
   newButton: React.ReactNode;
+  /** Column headings on wide screens (default: Photo, Description) */
+  columns?: { thumb: string; title: string };
 };
 
 const updated = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: SITE_TIME_ZONE });
@@ -39,7 +42,7 @@ const updated = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short
  * keyboard and drag), edit, delete and undo. Rows on wide screens, stacked
  * cards on phones. Hiding never deletes anything.
  */
-export function ManagedList({ items, noun, minVisible = 0, setVisible, reorder, remove, onEdit, undo, canUndo, newButton }: Props) {
+export function ManagedList({ items, noun, minVisible = 0, setVisible, reorder, remove, onEdit, undo, canUndo, newButton, columns = { thumb: "Photo", title: "Description" } }: Props) {
   const [query, setQuery] = useState("");
   const [reordering, setReordering] = useState(false);
   const [order, setOrder] = useState<number[]>([]);
@@ -109,7 +112,7 @@ export function ManagedList({ items, noun, minVisible = 0, setVisible, reorder, 
               <button
                 type="button"
                 disabled={pending}
-                onClick={() => act("order", () => reorder(order), () => setReordering(false))}
+                onClick={() => reorder && act("order", () => reorder(order), () => setReordering(false))}
                 className="inline-flex min-h-11 items-center rounded-md bg-navy px-4 text-sm font-bold text-white hover:bg-navy-deep disabled:opacity-70"
               >
                 {busy === "order" ? "Saving…" : "Save order"}
@@ -125,19 +128,21 @@ export function ManagedList({ items, noun, minVisible = 0, setVisible, reorder, 
               >
                 {busy === "undo" ? "Undoing…" : "Undo last change"}
               </button>
-              <button
-                type="button"
-                disabled={items.length < 2}
-                onClick={() => {
-                  setQuery("");
-                  setOrder(items.map((i) => i.id));
-                  setReordering(true);
-                }}
-                className="inline-flex min-h-11 items-center gap-2 rounded-md border border-line px-4 text-sm font-semibold text-navy hover:border-navy disabled:opacity-50"
-              >
-                <Icon name="menu" size={16} />
-                Reorder
-              </button>
+              {reorder ? (
+                <button
+                  type="button"
+                  disabled={items.length < 2}
+                  onClick={() => {
+                    setQuery("");
+                    setOrder(items.map((i) => i.id));
+                    setReordering(true);
+                  }}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-md border border-line px-4 text-sm font-semibold text-navy hover:border-navy disabled:opacity-50"
+                >
+                  <Icon name="menu" size={16} />
+                  Reorder
+                </button>
+              ) : null}
               {newButton}
             </>
           )}
@@ -159,8 +164,8 @@ export function ManagedList({ items, noun, minVisible = 0, setVisible, reorder, 
       {shown.length ? (
         <ol className="overflow-hidden rounded-xl border border-paper-line bg-white">
           <li aria-hidden="true" className="hidden grid-cols-[6rem_minmax(0,1fr)_8rem_9rem_7rem] items-center gap-4 border-b border-line bg-paper/60 px-4 py-2 text-xs font-bold tracking-wide text-muted uppercase md:grid">
-            <span>{reordering ? "Order" : "Photo"}</span>
-            <span>Description</span>
+            <span>{reordering ? "Order" : columns.thumb}</span>
+            <span>{columns.title}</span>
             <span>Updated</span>
             <span>On the website</span>
             <span className="text-right">Actions</span>
@@ -197,7 +202,9 @@ export function ManagedList({ items, noun, minVisible = 0, setVisible, reorder, 
                   {item.thumb ? (
                     <Image src={item.thumb.src} alt="" fill sizes="96px" className={`object-cover ${item.visible ? "" : "opacity-40 grayscale"}`} />
                   ) : null}
-                  <span className="absolute top-1 left-1 rounded-sm bg-white/90 px-1.5 text-xs font-bold text-navy">{index + 1}</span>
+                  {reorder ? (
+                    <span className="absolute top-1 left-1 rounded-sm bg-white/90 px-1.5 text-xs font-bold text-navy">{index + 1}</span>
+                  ) : null}
                 </div>
                 <div className="min-w-0">
                   {reordering ? (

@@ -12,8 +12,10 @@
  * but only writes a preview draft, which the public pages show to an admin
  * in Draft Mode and to nobody else.
  */
+import { and, eq, ne } from "drizzle-orm";
 import { refresh, updateTag } from "next/cache";
 import { draftMode } from "next/headers";
+import { redirect } from "next/navigation";
 import type { z } from "zod";
 import { requireAdmin, UnauthorizedError } from "@/lib/auth/dal";
 import type { AdminSession } from "@/lib/auth/session";
@@ -22,7 +24,9 @@ import {
   clearPreviewDrafts,
   clearStalePreviewDrafts,
   defaultsFor,
+  deleteNewsStory as deleteStoryRow,
   readEntity,
+  restoreLastDeletedStory,
   saveEntities,
   tagsFor,
   undoLastSave,
@@ -32,8 +36,11 @@ import {
   type EntityRef,
 } from "@/lib/admin/content-store";
 import { fieldErrors, formToObject, overlay, type EditorResult, type FieldErrors, type FormObject } from "@/lib/admin/form-data";
-import { galleryPhotosSchema, heroSlidesSchema, leaderSchema, MAX_GALLERY_PHOTOS, sectionSchemas, sectorSchema, type GalleryPhotoItem, type SlideItem } from "@/lib/content/sections";
+import { galleryPhotosSchema, heroSlidesSchema, leaderSchema, MAX_GALLERY_PHOTOS, newsStorySchema, sectionSchemas, sectorSchema, type GalleryPhotoItem, type SlideItem } from "@/lib/content/sections";
+import { requireDb, schema } from "@/lib/db";
 import type { SectionKey } from "@/lib/db/schema";
+import { SITE_TIME_ZONE } from "@/lib/format";
+import { samples } from "@/lib/samples";
 import { refsFor, type EditorKey } from "@/lib/admin/editor-forms";
 import { getMedia, markMediaInUse, mediaUrlsIn } from "@/lib/media/library";
 
@@ -99,6 +106,8 @@ async function describe(form: EditorKey, slug = ""): Promise<{ label: string; hr
       return { label: (await readEntity({ type: "sector", id: slug })).name, href: `/admin/sectors/${slug}` };
     case "leader":
       return { label: (await readEntity({ type: "leader", id: slug })).name, href: `/admin/leadership/${slug}` };
+    case "news":
+      return { label: `the story “${(await readEntity({ type: "news_article", id: slug })).title}”`, href: `/admin/news/${slug}` };
   }
 }
 
@@ -158,6 +167,41 @@ const BUILDERS: Partial<Record<EditorKey, (fields: FormObject, slug: string) => 
     const [ref] = refsFor("leader", slug);
     return [{ ref, value: validate(leaderSchema, overlay(await readEntity(ref), fields)) }];
   },
+  news: async (fields, id) => {
+    const [ref] = refsFor("news", id);
+    // The story text arrives as JSON from the formatting editor; Visible as "true"/"false"
+    let body: unknown = undefined;
+    if (typeof fields.body === "string") {
+      try {
+        body = JSON.parse(fields.body);
+      } catch {
+        throw new InvalidInput({ body: "The story text could not be read. Reload the page and try again." });
+      }
+    }
+    const submitted = { ...fields, body, visible: fields.visible === undefined ? undefined : fields.visible === "true" };
+    let value;
+    try {
+      value = validate(newsStorySchema, overlay(await readEntity(ref), submitted));
+    } catch (error) {
+      if (!(error instanceof InvalidInput)) throw error;
+      // The story text is one field on screen: report its first problem there, saying where
+      const fields: FieldErrors = {};
+      for (const [key, message] of Object.entries(error.fields)) {
+        const part = /^body\.(\d+)/.exec(key);
+        if (part) fields.body ??= `Part ${Number(part[1]) + 1} of the story: ${message}`;
+        else fields[key] = message;
+      }
+      throw new InvalidInput(fields);
+    }
+    // Two stories cannot share a web address
+    const [clash] = await requireDb()
+      .select({ id: schema.newsArticles.id })
+      .from(schema.newsArticles)
+      .where(and(eq(schema.newsArticles.slug, value.slug), ne(schema.newsArticles.id, Number(id))))
+      .limit(1);
+    if (clash) throw new InvalidInput({ slug: "Another story already uses this web address. Change it a little, for example add the year." });
+    return [{ ref, value }];
+  },
 };
 
 function builderFor(form: string): (fields: FormObject, slug: string) => Promise<Change[]> {
@@ -190,6 +234,9 @@ export async function saveSector(slug: string, formData: FormData): Promise<Edit
 }
 export async function saveLeader(slug: string, formData: FormData): Promise<EditorResult> {
   return saveWith("leader", formData, slug);
+}
+export async function saveNews(id: string, formData: FormData): Promise<EditorResult> {
+  return saveWith("news", formData, id);
 }
 
 /* ------------------------------------------------------------------
@@ -250,6 +297,7 @@ export async function undoLastChange(form: EditorKey, slug = ""): Promise<Editor
 export async function restoreOriginal(form: EditorKey, slug = ""): Promise<EditorResult> {
   return run(async (session) => {
     const refs = refsFor(form, slug);
+    if (form === "news") return { status: "unchanged", message: "Stories have no original version to go back to. Use “Undo last change” or the version history." };
     const { label } = await describe(form, slug);
     const changed = await commit(
       refs.map((ref) => ({ ref, value: defaultsFor(ref) })),
@@ -465,5 +513,75 @@ export async function updateGalleryPhoto(id: number, input: GalleryPhotoInput, m
       if (media) Object.assign(photo, { src: media.url, width: media.width!, height: media.height! });
       return photos;
     });
+  });
+}
+
+/* ------------------------------------------------------------------
+   News list actions
+   ------------------------------------------------------------------ */
+
+/** Today's date in Tanzania, as YYYY-MM-DD */
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: SITE_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+/**
+ * Start a new story: a hidden draft row the editor then fills in. It stays
+ * off the website until someone switches it to visible and saves.
+ */
+export async function createNewsStory(): Promise<void> {
+  const session = await requireAdmin();
+  const photo = samples.teamMeeting;
+  const [row] = await requireDb()
+    .insert(schema.newsArticles)
+    .values({
+      slug: `new-story-${Date.now().toString(36)}`,
+      title: "New story",
+      excerpt: "",
+      category: "company-news",
+      publishedAt: today(),
+      body: [],
+      visible: false,
+      imageUrl: photo.src,
+      imageAlt: photo.alt,
+      imageWidth: photo.width,
+      imageHeight: photo.height,
+    })
+    .returning({ id: schema.newsArticles.id });
+  await recordActivity({ userId: session.userId, action: "content.save", summary: "Started a new news story (hidden until published)", href: `/admin/news/${row.id}` });
+  redirect(`/admin/news/${row.id}`);
+}
+
+export async function setNewsVisible(id: number, visible: boolean): Promise<EditorResult> {
+  return run(async (session) => {
+    const [ref] = refsFor("news", String(id));
+    const current = await readEntity({ type: "news_article", id: ref.id });
+    // Only a complete story can go on the website
+    const value = validate(newsStorySchema, { ...current, visible: visible === true });
+    const changed = await commit([{ ref, value }], session, "news", ref.id, `${visible ? "Published" : "Hid"} the story “${current.title}”`);
+    if (!changed.length) return { status: "unchanged", message: "Nothing changed." };
+    return { status: "saved", message: visible ? "The story is now on the website." : "The story is hidden from the website. Nothing was deleted." };
+  }).then((r) =>
+    r.status === "error" && r.fields ? { status: "error", message: "Open the story and finish it first: every field needs filling in before it can go on the website." } : r,
+  );
+}
+
+export async function deleteNews(id: number): Promise<EditorResult> {
+  return run(async (session) => {
+    const [ref] = refsFor("news", String(id));
+    const title = await deleteStoryRow(ref.id, session.userId);
+    await clearPreviewDrafts([ref]);
+    publish([ref]);
+    await recordActivity({ userId: session.userId, action: "content.save", summary: `Deleted the story “${title}”`, href: "/admin/news" });
+    return { status: "saved", message: `“${title}” was deleted. “Undo last change” brings it back.` };
+  });
+}
+
+/** The news list's "Undo last change": brings back the most recently deleted story. */
+export async function undoNewsDelete(): Promise<EditorResult> {
+  return run(async (session) => {
+    const title = await restoreLastDeletedStory();
+    if (!title) return { status: "unchanged", message: "There is no deleted story to bring back." };
+    publish([{ type: "news_article", id: "0" }]);
+    await recordActivity({ userId: session.userId, action: "content.undo", summary: `Brought back the story “${title}”`, href: "/admin/news" });
+    return { status: "saved", message: `“${title}” is back.` };
   });
 }

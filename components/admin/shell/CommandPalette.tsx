@@ -4,6 +4,7 @@ import { Command } from "cmdk";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { logout } from "@/lib/admin/actions/auth";
+import { createNewsStory } from "@/lib/admin/actions/content";
 import { jumpToSection } from "@/lib/admin/jump-to-section";
 import type { NavSection } from "@/lib/admin/navigation";
 import type { IconName } from "@/lib/site";
@@ -17,7 +18,7 @@ type PaletteItem = {
   keywords: string[];
   href?: string;
   external?: boolean;
-  run?: "logout";
+  run?: "logout" | "new-story";
   hint?: string;
 };
 
@@ -56,6 +57,7 @@ const confirmLeave = () =>
 export function CommandPalette({ open, onClose, sections }: { open: boolean; onClose: () => void; sections: NavSection[] }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const logoutRef = useRef<HTMLFormElement>(null);
+  const newStoryRef = useRef<HTMLFormElement>(null);
   const router = useRouter();
   const pathname = usePathname();
   const [search, setSearch] = useState("");
@@ -94,6 +96,7 @@ export function CommandPalette({ open, onClose, sections }: { open: boolean; onC
       }
     }
     list.push(
+      { id: "action:new-story", label: "New news story", group: "Actions", icon: "news", keywords: ["add", "write", "article", "post", "create"], run: "new-story", hint: "Starts hidden" },
       { id: "action:site", label: "View the website", group: "Actions", icon: "external", keywords: ["open", "public", "live"], href: "/", external: true, hint: "Opens in a new tab" },
       { id: "action:password", label: "Change password", group: "Actions", icon: "key", keywords: ["account", "security"], href: "/admin/account" },
       { id: "action:logout", label: "Sign out", group: "Actions", icon: "logout", keywords: ["log out", "exit"], run: "logout" },
@@ -116,6 +119,10 @@ export function CommandPalette({ open, onClose, sections }: { open: boolean; onC
     if (!confirmLeave()) return;
     if (item.run === "logout") {
       logoutRef.current?.requestSubmit();
+      return;
+    }
+    if (item.run === "new-story") {
+      newStoryRef.current?.requestSubmit();
       return;
     }
     if (!item.href) return;
@@ -190,6 +197,7 @@ export function CommandPalette({ open, onClose, sections }: { open: boolean; onC
         </p>
       </Command>
       <form ref={logoutRef} action={logout} hidden />
+      <form ref={newStoryRef} action={createNewsStory} hidden />
     </dialog>
   );
 }

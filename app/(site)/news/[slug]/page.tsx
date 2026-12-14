@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { ArticleBody } from "@/components/ArticleBody";
 import { CtaBand } from "@/components/CtaBand";
 import { Icon } from "@/components/Icon";
 import { JsonLd } from "@/components/JsonLd";
@@ -104,24 +105,7 @@ async function ArticleContent({ params }: { params: Promise<{ slug: string }> })
               preload
             />
 
-            <div className="mt-12 flex flex-col gap-5 text-lg leading-relaxed text-ink">
-              {article.body.map((block, i) =>
-                block.type === "heading" ? (
-                  <h2
-                    key={i}
-                    data-reveal="up"
-                    className="mt-6 flex items-center gap-3 text-2xl font-bold text-navy md:text-[1.75rem]"
-                  >
-                    <span aria-hidden="true" className="h-7 w-1 shrink-0 rounded-full bg-gold" />
-                    {block.text}
-                  </h2>
-                ) : (
-                  <p key={i} data-reveal="up" className={i === 0 ? "text-xl text-ink" : "text-muted"}>
-                    {block.text}
-                  </p>
-                ),
-              )}
-            </div>
+            <ArticleBody blocks={article.body} />
 
             <div
               data-reveal="up"

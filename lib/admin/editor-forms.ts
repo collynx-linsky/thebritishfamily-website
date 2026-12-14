@@ -13,6 +13,8 @@ export const FORMS = {
   pages: () => [{ type: "section", id: "pages" }],
   sector: (slug: string) => [{ type: "sector", id: slug }],
   leader: (slug: string) => [{ type: "leader", id: slug }],
+  /** For news, the "slug" argument is the story's row id */
+  news: (id: string) => [{ type: "news_article", id }],
 } satisfies Record<string, (slug: string) => EntityRef[]>;
 
 export type EditorKey = keyof typeof FORMS;
@@ -20,5 +22,6 @@ export type EditorKey = keyof typeof FORMS;
 export function refsFor(form: string, slug: string): EntityRef[] {
   if (!Object.hasOwn(FORMS, form)) throw new UnknownItemError();
   if ((form === "sector" || form === "leader") && !/^[a-z0-9-]{1,80}$/.test(slug)) throw new UnknownItemError();
+  if (form === "news" && !/^[1-9][0-9]{0,9}$/.test(slug)) throw new UnknownItemError();
   return FORMS[form as EditorKey](slug) as EntityRef[];
 }

@@ -3,17 +3,17 @@
  *
  * These mirror the rows the admin panel will store in the database, so the
  * public pages will not change when the data source moves from the defaults
- * in lib/defaults/ to the database. All text is plain text: it is rendered
- * as text, never as HTML.
+ * in lib/defaults/ to the database. All text is rendered as text, never
+ * as HTML (story formatting is stored as structured blocks).
  */
 import type { ImageAsset } from "../site";
+import type { StoredBlock } from "./article-body";
 
 /** ISO date, YYYY-MM-DD */
 export type IsoDate = string;
 
-export type ArticleBlock =
-  | { type: "paragraph"; text: string }
-  | { type: "heading"; text: string };
+/** Story text: structured blocks (see lib/content/article-body.ts), never HTML */
+export type ArticleBlock = StoredBlock;
 
 export type NewsCategory = "company-news" | "sectors" | "announcements";
 

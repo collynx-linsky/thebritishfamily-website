@@ -7,7 +7,7 @@
  * that changes with every build, so visitors never see unsaved content.
  */
 import "server-only";
-import { eq } from "drizzle-orm";
+import { eq, like } from "drizzle-orm";
 import { getDb, schema } from "../db";
 
 /** The unsaved value for an entity key ("section:home", "hero_slides:all"), or null. */
@@ -20,5 +20,21 @@ export async function readPreviewDraft(key: string): Promise<unknown | null> {
   } catch (error) {
     console.error("[preview] could not read a draft", error);
     return null;
+  }
+}
+
+/** Every unsaved value whose key starts with `prefix` ("news_article:"), by key. */
+export async function readPreviewDrafts(prefix: string): Promise<Map<string, unknown>> {
+  const db = getDb();
+  if (!db) return new Map();
+  try {
+    const rows = await db
+      .select({ key: schema.previewDrafts.key, data: schema.previewDrafts.data })
+      .from(schema.previewDrafts)
+      .where(like(schema.previewDrafts.key, `${prefix.replace(/[%_\\]/g, "\\$&")}%`));
+    return new Map(rows.map((r) => [r.key, r.data]));
+  } catch (error) {
+    console.error("[preview] could not read drafts", error);
+    return new Map();
   }
 }

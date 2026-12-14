@@ -14,6 +14,7 @@
  *   abandoned uploads can be cleaned up.
  */
 import { sql } from "drizzle-orm";
+import type { StoredBlock } from "../content/article-body";
 import {
   boolean,
   date,
@@ -168,8 +169,8 @@ export const newsArticles = pgTable(
     excerpt: text("excerpt").notNull(),
     category: text("category").notNull(),
     publishedAt: date("published_at", { mode: "string" }).notNull(),
-    /** Plain-text blocks: [{ type: "paragraph" | "heading", text }] */
-    body: jsonb("body").notNull().$type<{ type: "paragraph" | "heading"; text: string }[]>(),
+    /** Structured text blocks (lib/content/article-body.ts), never HTML. Older rows hold plain { type, text } blocks */
+    body: jsonb("body").notNull().$type<StoredBlock[]>(),
     /** Hidden stories stay in the admin but are not shown on the website */
     visible: boolean("visible").notNull().default(true),
     ...imageColumns,

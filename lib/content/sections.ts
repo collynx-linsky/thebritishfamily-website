@@ -7,6 +7,7 @@
  * are based on how the current text fits the layout.
  */
 import { z } from "zod";
+import { articleBodySchema } from "./article-body";
 import { bannerImages, samples } from "../samples";
 import {
   about,
@@ -217,6 +218,36 @@ export const MAX_GALLERY_PHOTOS = 300;
 export const galleryPhotosSchema = z.array(galleryPhotoSchema).max(MAX_GALLERY_PHOTOS, `The gallery can hold up to ${MAX_GALLERY_PHOTOS} photos.`);
 
 export type GalleryPhotoItem = z.infer<typeof galleryPhotoSchema>;
+
+export const NEWS_CATEGORIES = ["company-news", "sectors", "announcements"] as const;
+
+/** A story's web address: lowercase words joined by hyphens */
+export const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+const isoDate = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a date.")
+  .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v), "Enter a real date.");
+
+/** One news story as the editor saves it. */
+export const newsStorySchema = z.object({
+  title: text(120),
+  slug: z
+    .string()
+    .trim()
+    .min(1, "This field is required.")
+    .max(80, "Keep this under 80 characters.")
+    .regex(SLUG_PATTERN, "Use lowercase letters, numbers and hyphens only, for example new-office-in-dodoma."),
+  excerpt: text(240),
+  category: z.enum(NEWS_CATEGORIES, { error: "Choose a category." }),
+  publishedAt: isoDate,
+  image: imageRef,
+  body: articleBodySchema,
+  visible: z.boolean(),
+});
+
+export type NewsStoryItem = z.infer<typeof newsStorySchema>;
 
 export type SectorItem = z.infer<typeof sectorSchema>;
 export type LeaderItem = z.infer<typeof leaderSchema>;
