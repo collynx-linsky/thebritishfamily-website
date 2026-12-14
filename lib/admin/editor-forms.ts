@@ -7,6 +7,7 @@ import { UnknownItemError, type EntityRef } from "./content-store";
 export const FORMS = {
   home: () => [{ type: "section", id: "home" }],
   slideshow: () => [{ type: "hero_slides", id: "all" }],
+  gallery: () => [{ type: "gallery_photos", id: "all" }],
   about: () => [{ type: "section", id: "about" }],
   contact: () => [{ type: "section", id: "company" }],
   pages: () => [{ type: "section", id: "pages" }],

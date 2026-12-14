@@ -231,6 +231,6 @@ function readGallery(): Promise<GalleryItem[]> {
   return readWithFallback("gallery", defaultGalleryItems, async (db) => {
     const rows = await db.select().from(schema.galleryPhotos).orderBy(asc(schema.galleryPhotos.sortOrder));
     if (!rows.length && !(await isSeeded())) return defaultGalleryItems();
-    return rows.map((r) => ({ image: toImage(r), sectorSlug: r.sectorSlug, showOnHome: r.showOnHome }));
+    return rows.filter((r) => r.visible).map((r) => ({ image: toImage(r), sectorSlug: r.sectorSlug, showOnHome: r.showOnHome }));
   });
 }

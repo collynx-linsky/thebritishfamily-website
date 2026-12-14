@@ -202,6 +202,22 @@ export const heroSlidesSchema = z
 
 export type SlideItem = z.infer<typeof slideSchema>;
 
+/**
+ * One gallery photo. `id` is the database row (absent for built-in
+ * defaults and older saved versions). `sectorSlug` is the album (null =
+ * company-wide); `showOnHome` also puts it in the home page carousel.
+ */
+export const galleryPhotoSchema = slideSchema.extend({
+  sectorSlug: z.string().regex(/^[a-z0-9-]{1,80}$/).nullable(),
+  showOnHome: z.boolean().default(false),
+});
+
+export const MAX_GALLERY_PHOTOS = 300;
+
+export const galleryPhotosSchema = z.array(galleryPhotoSchema).max(MAX_GALLERY_PHOTOS, `The gallery can hold up to ${MAX_GALLERY_PHOTOS} photos.`);
+
+export type GalleryPhotoItem = z.infer<typeof galleryPhotoSchema>;
+
 export type SectorItem = z.infer<typeof sectorSchema>;
 export type LeaderItem = z.infer<typeof leaderSchema>;
 

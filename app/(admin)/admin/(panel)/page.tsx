@@ -27,7 +27,7 @@ const itemNoun: Record<string, [string, string]> = {
 };
 
 /** Areas not managed in the admin yet (they say "Soon") */
-const SOON = new Set(["gallery", "news", "downloads"]);
+const SOON = new Set(["news", "downloads"]);
 
 export default function DashboardPage() {
   return (

@@ -2,7 +2,7 @@
  * Read, write, snapshot and undo admin-editable content.
  *
  * Everything the editors change is an "entity": a content section, one
- * sector, one leader, or the hero slideshow as a whole list. Each save runs
+ * sector, one leader, or the hero slideshow or gallery as a whole list. Each save runs
  * in one transaction that first copies the current version of every changed
  * entity into `content_history`, then writes the new one. Postgres `now()`
  * is fixed for the whole transaction, so every snapshot of one save shares
@@ -16,18 +16,20 @@ import type { Database } from "../db/client";
 import type { HistoryEntity, SectionKey } from "../db/schema";
 import { TAGS } from "../content/site-content";
 import {
+  galleryPhotosSchema,
   heroSlidesSchema,
   leaderSchema,
   parseSection,
   sectionDefaults,
   sectorSchema,
+  type GalleryPhotoItem,
   type ImageRef,
   type LeaderItem,
   type SectionData,
   type SectorItem,
   type SlideItem,
 } from "../content/sections";
-import { heroSlides as defaultHeroSlides } from "../media";
+import { galleryPhotos as defaultGallery, heroSlides as defaultHeroSlides, homeGallery } from "../media";
 import { leaders as defaultLeaders, sectors as defaultSectors } from "../site";
 
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -36,7 +38,8 @@ export type EntityRef =
   | { type: "section"; id: SectionKey }
   | { type: "sector"; id: string }
   | { type: "leader"; id: string }
-  | { type: "hero_slides"; id: "all" };
+  | { type: "hero_slides"; id: "all" }
+  | { type: "gallery_photos"; id: "all" };
 
 export type EntityValue<R extends EntityRef> = R extends { type: "section"; id: infer K extends SectionKey }
   ? SectionData[K]
@@ -44,7 +47,9 @@ export type EntityValue<R extends EntityRef> = R extends { type: "section"; id: 
     ? SectorItem
     : R extends { type: "leader" }
       ? LeaderItem
-      : SlideItem[];
+      : R extends { type: "hero_slides" }
+        ? SlideItem[]
+        : GalleryPhotoItem[];
 
 /** How many previous versions to keep per entity */
 const HISTORY_DEPTH = 20;
@@ -114,6 +119,20 @@ async function read(tx: Tx, ref: EntityRef): Promise<unknown> {
       const slides: SlideItem[] = rows.map((r) => ({ id: r.id, src: r.imageUrl, alt: r.imageAlt, width: r.imageWidth, height: r.imageHeight, visible: r.visible }));
       return slides;
     }
+    case "gallery_photos": {
+      const rows = await tx.select().from(schema.galleryPhotos).orderBy(asc(schema.galleryPhotos.sortOrder), asc(schema.galleryPhotos.id));
+      const photos: GalleryPhotoItem[] = rows.map((r) => ({
+        id: r.id,
+        src: r.imageUrl,
+        alt: r.imageAlt,
+        width: r.imageWidth,
+        height: r.imageHeight,
+        visible: r.visible,
+        sectorSlug: r.sectorSlug,
+        showOnHome: r.showOnHome,
+      }));
+      return photos;
+    }
   }
 }
 
@@ -165,6 +184,42 @@ async function write(tx: Tx, ref: EntityRef, value: unknown): Promise<void> {
       await tx.delete(t).where(keep.length ? sql`${t.id} not in (${sql.join(keep.map((id) => sql`${id}`), sql`, `)})` : sql`true`);
       return;
     }
+    case "gallery_photos": {
+      // Same in-place approach as the slideshow
+      const photos = galleryPhotosSchema.parse(value);
+      const t = schema.galleryPhotos;
+      const sectorSlugs = new Set((await tx.select({ slug: schema.sectors.slug }).from(schema.sectors)).map((r) => r.slug));
+      const existing = new Map((await tx.select().from(t)).map((r) => [r.id, r]));
+      const keep: number[] = [];
+      for (const [i, p] of photos.entries()) {
+        const fields = {
+          sortOrder: i,
+          imageUrl: p.src,
+          imageAlt: p.alt,
+          imageWidth: p.width,
+          imageHeight: p.height,
+          visible: p.visible,
+          // A sector removed since this version was saved: company-wide
+          sectorSlug: p.sectorSlug && sectorSlugs.has(p.sectorSlug) ? p.sectorSlug : null,
+          showOnHome: p.showOnHome,
+        };
+        const old = p.id ? existing.get(p.id) : undefined;
+        if (old) {
+          // "Last updated" moves only when the photo itself changed, not its position
+          const { sortOrder, ...content } = fields;
+          const edited = (Object.keys(content) as (keyof typeof content)[]).some((k) => old[k] !== content[k]);
+          if (edited) await tx.update(t).set({ ...fields, updatedAt: now }).where(eq(t.id, old.id));
+          else if (old.sortOrder !== sortOrder) await tx.update(t).set({ sortOrder }).where(eq(t.id, old.id));
+          keep.push(old.id);
+        } else {
+          const values = { ...fields, updatedAt: now };
+          const [row] = await tx.insert(t).values(p.id ? { id: p.id, ...values } : values).returning({ id: t.id });
+          keep.push(row.id);
+        }
+      }
+      await tx.delete(t).where(keep.length ? sql`${t.id} not in (${sql.join(keep.map((id) => sql`${id}`), sql`, `)})` : sql`true`);
+      return;
+    }
   }
 }
 
@@ -205,6 +260,19 @@ export function defaultsFor(ref: EntityRef): unknown {
       const slides: SlideItem[] = defaultHeroSlides.map((s) => ({ src: s.src, alt: s.alt, width: s.width, height: s.height, visible: true }));
       return slides;
     }
+    case "gallery_photos": {
+      const onHome = new Set(homeGallery.map((g) => g.image.src));
+      const photos: GalleryPhotoItem[] = defaultGallery.map((g) => ({
+        src: g.image.src,
+        alt: g.image.alt,
+        width: g.image.width,
+        height: g.image.height,
+        visible: true,
+        sectorSlug: g.sector?.slug ?? null,
+        showOnHome: onHome.has(g.image.src),
+      }));
+      return photos;
+    }
   }
 }
 
@@ -219,6 +287,8 @@ export function tagsFor(ref: EntityRef): string[] {
       return [TAGS.leaders];
     case "hero_slides":
       return [TAGS.heroSlides];
+    case "gallery_photos":
+      return [TAGS.gallery];
   }
 }
 

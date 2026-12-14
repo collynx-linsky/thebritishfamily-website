@@ -2,7 +2,7 @@
 
 /**
  * Save, preview, undo, restore and version actions for the content editors,
- * and the slideshow list actions.
+ * and the slideshow and gallery list actions.
  *
  * Every action checks the session first. Each editor has one "builder" that
  * turns submitted fields into validated new values; Save stores them (with
@@ -32,7 +32,7 @@ import {
   type EntityRef,
 } from "@/lib/admin/content-store";
 import { fieldErrors, formToObject, overlay, type EditorResult, type FieldErrors, type FormObject } from "@/lib/admin/form-data";
-import { heroSlidesSchema, leaderSchema, sectionSchemas, sectorSchema, type SlideItem } from "@/lib/content/sections";
+import { galleryPhotosSchema, heroSlidesSchema, leaderSchema, MAX_GALLERY_PHOTOS, sectionSchemas, sectorSchema, type GalleryPhotoItem, type SlideItem } from "@/lib/content/sections";
 import type { SectionKey } from "@/lib/db/schema";
 import { refsFor, type EditorKey } from "@/lib/admin/editor-forms";
 import { getMedia, markMediaInUse, mediaUrlsIn } from "@/lib/media/library";
@@ -87,6 +87,8 @@ async function describe(form: EditorKey, slug = ""): Promise<{ label: string; hr
       return { label: "the Home page", href: "/admin/home" };
     case "slideshow":
       return { label: "the home slideshow", href: "/admin/home/slideshow" };
+    case "gallery":
+      return { label: "the gallery", href: "/admin/gallery" };
     case "about":
       return { label: "the About page", href: "/admin/about" };
     case "contact":
@@ -353,6 +355,115 @@ export async function replaceSlidePhoto(id: number, mediaId: number, alt: string
       const slide = slides[findSlide(slides, id)];
       Object.assign(slide, { src: media.url, width: media.width!, height: media.height!, alt: typeof alt === "string" ? alt : "" });
       return slides;
+    });
+  });
+}
+
+/* ------------------------------------------------------------------
+   Gallery list actions (the whole gallery is one entity, like the slideshow)
+   ------------------------------------------------------------------ */
+
+const GALLERY: EntityRef = { type: "gallery_photos", id: "all" };
+
+async function changeGallery(session: AdminSession, summary: string, edit: (photos: GalleryPhotoItem[]) => GalleryPhotoItem[] | Promise<GalleryPhotoItem[]>): Promise<EditorResult> {
+  const current = (await readEntity(GALLERY)) as GalleryPhotoItem[];
+  const next = await edit(current.map((p) => ({ ...p })));
+  const value = validate(galleryPhotosSchema, next);
+  const changed = await commit([{ ref: GALLERY, value }], session, "gallery", "", summary);
+  if (!changed.length) return { status: "unchanged", message: "Nothing changed." };
+  return { status: "saved", message: "Saved. The website now shows the gallery as listed." };
+}
+
+const findPhoto = (photos: GalleryPhotoItem[], id: number) => {
+  const index = photos.findIndex((p) => p.id === id);
+  if (index === -1) throw new UnknownItemError();
+  return index;
+};
+
+/** A sector slug from the browser: an existing sector, or null for company-wide. */
+async function checkedSector(slug: unknown): Promise<string | null> {
+  if (slug === null || slug === "" || slug === undefined) return null;
+  if (typeof slug !== "string" || !/^[a-z0-9-]{1,80}$/.test(slug)) throw new UnknownItemError();
+  await readEntity({ type: "sector", id: slug }); // throws if it does not exist
+  return slug;
+}
+
+async function imageMedia(mediaId: unknown) {
+  const media = typeof mediaId === "number" && Number.isInteger(mediaId) ? await getMedia(mediaId) : null;
+  if (!media || media.kind !== "image" || !media.width || !media.height) throw new UnknownItemError();
+  return media;
+}
+
+export async function setGalleryPhotoVisible(id: number, visible: boolean): Promise<EditorResult> {
+  return run((session) =>
+    changeGallery(session, `${visible ? "Showed" : "Hid"} a gallery photo`, (photos) => {
+      photos[findPhoto(photos, id)].visible = visible === true;
+      return photos;
+    }),
+  );
+}
+
+export async function reorderGallery(ids: number[]): Promise<EditorResult> {
+  return run((session) =>
+    changeGallery(session, "Reordered the gallery", (photos) => {
+      if (!Array.isArray(ids) || ids.length !== photos.length || new Set(ids).size !== ids.length) throw new UnknownItemError();
+      return ids.map((id) => photos[findPhoto(photos, id)]);
+    }),
+  );
+}
+
+export async function deleteGalleryPhoto(id: number): Promise<EditorResult> {
+  return run((session) =>
+    changeGallery(session, "Removed a gallery photo", (photos) => {
+      photos.splice(findPhoto(photos, id), 1);
+      return photos;
+    }),
+  );
+}
+
+export type GalleryPhotoInput = { alt: string; sectorSlug: string | null; showOnHome: boolean };
+
+/** Add uploaded photos (each with its description) to the start of the gallery, in one save. */
+export async function addGalleryPhotos(items: { mediaId: number; alt: string }[], album: { sectorSlug: string | null; showOnHome: boolean }): Promise<EditorResult> {
+  return run(async (session) => {
+    if (!Array.isArray(items) || !items.length || items.length > 50) throw new UnknownItemError();
+    const sectorSlug = await checkedSector(album?.sectorSlug);
+    const added: GalleryPhotoItem[] = [];
+    for (const item of items) {
+      const media = await imageMedia(item?.mediaId);
+      added.push({
+        src: media.url,
+        alt: typeof item.alt === "string" ? item.alt : "",
+        width: media.width!,
+        height: media.height!,
+        visible: true,
+        sectorSlug,
+        showOnHome: album?.showOnHome === true,
+      });
+    }
+    // Validate the new photos on their own first, so errors point at them
+    const errors = fieldErrors(galleryPhotosSchema.safeParse(added).error?.issues ?? [], "photos");
+    if (Object.keys(errors).length) throw new InvalidInput(errors);
+    const n = added.length;
+    return changeGallery(session, `Added ${n === 1 ? "a photo" : `${n} photos`} to the gallery`, (photos) => {
+      if (photos.length + n > MAX_GALLERY_PHOTOS) throw new InvalidInput({ photos: `The gallery can hold up to ${MAX_GALLERY_PHOTOS} photos.` });
+      return [...added, ...photos];
+    });
+  });
+}
+
+/** Change one photo's description, album and home-page setting, and optionally its photo. */
+export async function updateGalleryPhoto(id: number, input: GalleryPhotoInput, mediaId?: number): Promise<EditorResult> {
+  return run(async (session) => {
+    const sectorSlug = await checkedSector(input?.sectorSlug);
+    const media = mediaId === undefined ? null : await imageMedia(mediaId);
+    return changeGallery(session, media ? "Replaced a gallery photo" : "Edited a gallery photo", (photos) => {
+      const photo = photos[findPhoto(photos, id)];
+      photo.alt = typeof input?.alt === "string" ? input.alt : "";
+      photo.sectorSlug = sectorSlug;
+      photo.showOnHome = input?.showOnHome === true;
+      if (media) Object.assign(photo, { src: media.url, width: media.width!, height: media.height! });
+      return photos;
     });
   });
 }
