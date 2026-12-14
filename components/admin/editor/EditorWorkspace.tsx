@@ -100,7 +100,10 @@ export function EditorWorkspace({ form, slug = "", crumbs, title, help, viewHref
     <PreviewPane path={previewPath} refreshToken={refreshToken} status={status} onLoaded={onLoaded} onRefresh={refreshNow} defaultDevice={wide ? "desktop" : "mobile"} />
   ) : null;
 
-  const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-navy/25 bg-white px-4 text-sm font-semibold text-navy hover:border-navy";
+  // Shape only; colours are separate so the filled Preview button does not
+  // fight bg-white/text-navy (Tailwind ignores class order in the attribute).
+  const shape = "inline-flex min-h-11 items-center justify-center gap-2 rounded-md border px-4 text-sm font-semibold";
+  const button = `${shape} border-navy/25 bg-white text-navy hover:border-navy`;
 
   return (
     <EditorHooksContext value={hooks}>
@@ -156,7 +159,7 @@ export function EditorWorkspace({ form, slug = "", crumbs, title, help, viewHref
                     setSheetOpen(true);
                     sheetRef.current?.showModal();
                   }}
-                  className={`${button} border-navy bg-navy text-white hover:bg-navy-deep`}
+                  className={`${shape} border-navy bg-navy text-white hover:bg-navy-deep`}
                 >
                   <Icon name="image" size={16} />
                   Preview

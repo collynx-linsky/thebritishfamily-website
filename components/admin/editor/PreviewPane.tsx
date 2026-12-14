@@ -59,7 +59,6 @@ function PreviewFrame({ path, device, refreshToken, onLoaded, title }: { path: s
         onLoad={() => {
           const win = frameRef.current?.contentWindow;
           try {
-            win?.document.querySelector("[data-preview-indicator]")?.remove();
             if (scrollY.current) win?.scrollTo({ top: scrollY.current, behavior: "instant" });
           } catch {
             // Cross-origin would block this; the preview is same-origin
